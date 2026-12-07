@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GHOST // ACOUSTIC AIR-GAP MODEM</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Courier New', monospace; }
+    body {
+      background: #050a0e; color: #00ffcc; min-height: 100vh;
+      display: flex; flex-direction: column; align-items: center; padding: 16px;
+    }
+    .container {
+      width: 100%; max-width: 650px; border: 1px solid #00ffcc44;
+      background: #081218; border-radius: 10px; padding: 18px;
+      box-shadow: 0 0 25px #00ffcc1a;
+    }
+    h1 { font-size: 1.2rem; text-align: center; letter-spacing: 2px; color: #00ffcc; }
+    .sub { text-align: center; font-size: 0.75rem; color: #5ce1e6; margin-bottom: 14px; }
+    .mode-box {
+      display: flex; gap: 10px; margin-bottom: 14px;
+    }
+    .mode-btn {
+      flex: 1; padding: 10px; background: #0b1b24; border: 1px solid #00ffcc44;
+      color: #88c9c9; cursor: pointer; border-radius: 6px; font-weight: bold; font-size: 0.8rem;
+    }
+    .mode-btn.active {
+      background: #00ffcc22; border-color: #00ffcc; color: #00ffcc;
+      box-shadow: 0 0 10px #00ffcc44;
+    }
+    canvas {
+      width: 100%; height: 90px; background: #03070a;
+      border: 1px solid #00ffcc33; border-radius: 6px; margin-bottom: 14px;
+    }
+    .panel {
+      border: 1px solid #00ffcc33; padding: 14px; border-radius: 8px;
+      margin-bottom: 14px; background: #060e14;
+    }
+    .panel-title { font-size: 0.85rem; color: #ff3b6b; margin-bottom: 8px; font-weight: bold; }
+    .panel-title.rx { color: #00ffcc; }
+    textarea {
+      width: 100%; height: 70px; background: #020609; border: 1px solid #00ffcc55;
+      color: #fff; padding: 10px; border-radius: 6px; resize: none; font-size: 0.95rem;
+    }
+    button.action {
+      width: 100%; margin-top: 10px; padding: 12px; border: none; border-radius: 6px;
+      font-weight: bold; font-size: 0.9rem; cursor: pointer; letter-spacing: 1px;
+    }
+    .tx-btn { background: #ff3b6b; color: #fff; }
+    .tx-btn:disabled { background: #552233; cursor: not-allowed; }
+    .rx-btn { background: #00ffcc; color: #03090c; }
+    .rx-btn.listening { background: #ffaa00; color: #000; }
+    .status { font-size: 0.78rem; margin-top: 8px; color: #7ce8ff; }
+    .log-box {
+      min-height: 90px; max-height: 180px; overflow-y: auto; background: #020609;
+      border: 1px solid #00ffcc33; padding: 10px; border-radius: 6px; margin-top: 10px;
+      font-size: 0.95rem; color: #fff; white-space: pre-wrap; word-break: break-word;
+    }
+    .msg-item { border-bottom: 1px dashed #00ffcc33; padding: 6px 0; }
+    .msg-tag { color: #00ffcc; font-size: 0.72rem; }
+    .slider-row {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-top: 10px; font-size: 0.75rem; color: #88c9c9;
+    }
+    input[type="range"] { width: 55%; accent-color: #00ffcc; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>⚡ GHOST ACOUSTIC MODEM</h1>
+    <div class="sub">AIR-GAPPED DATA TRANSFER // NO WIFI • NO BT • NO INTERNET</div>
+
+    <div class="mode-box">
+      <button class="mode-btn active" id="btnSciFi" onclick="setMode('scifi')">
+        🔊 SCI-FI BEEP (10-20m)
+      </button>
+      <button class="mode-btn" id="btnSilent" onclick="setMode('silent')">
+        🤫 SILENT ULTRASONIC (1-3m)
+      </button>
+    </div>
+
+    <canvas id="visualizer"></canvas>
+
+    <!-- TRANSMITTER -->
+    <div class="panel">
+      <div class="panel-title">📡 TRANSMITTER (SEND SECRET DATA)</div>
+      <textarea id="txInput" placeholder="Yahan secret message likho... (e.g. Target Locked 192.168.1.1)"></textarea>
+      <button class="action tx-btn" id="sendBtn" onclick="transmitMessage()">TRANSMIT VIA SOUND</button>
+      <div class="status" id="txStatus">Status: Ready</div>
+    </div>
+
+    <!-- RECEIVER -->
+    <div class="panel">
+      <div class="panel-title rx">🎧 RECEIVER (DECODE AIR-GAP SIGNAL)</div>
+      <button class="action rx-btn" id="listenBtn" onclick="toggleListening()">START LISTENING (MIC)</button>
+      <div class="slider-row">
+        <span>Mic Sensitivity: <b id="threshVal">-62 dB</b></span>
+        <input type="range" id="threshSlider" min="-85" max="-35" value="-62"
+               oninput="document.getElementById('threshVal').innerText = this.value + ' dB'">
+      </div>
+      <div class="status" id="rxStatus">Mic: Offline</div>
+      <div class="log-box" id="rxLog"><span style="color:#467a7a;">[Decoded messages yahan dikhenge...]</span></div>
+    </div>
+  </div>
+
+  <script>
+    // Frequency Config (35 distinct tones: 0..15 High Nibble, 16..31 Low Nibble, 32 START1, 33 START2, 34 END)
+    let currentMode = 'scifi';
+    const MODES = {
+      scifi:  { base: 2000, step: 85, duration: 0.13 },
+      silent: { base: 16000, step: 85, duration: 0.15 }
+    };
+
+    function getFreq(index) {
+      const m = MODES[currentMode];
+      return m.base + index * m.step;
+    }
+
+    function setMode(mode) {
+      currentMode = mode;
+      document.getElementById('btnSciFi').classList.toggle('active', mode === 'scifi');
+      document.getElementById('btnSilent').classList.toggle('active', mode === 'silent');
+      document.getElementById('txStatus').innerText =
+        mode === 'scifi' ? 'Mode: Sci-Fi Telemetry (High Range)' : 'Mode: Silent Ultrasonic (Stealth)';
+    }
+
+    // ================= TRANSMITTER =================
+    let txCtx = null;
+    async function transmitMessage() {
+      const text = document.getElementById('txInput').value.trim();
+      if (!text) return alert('Pehle koi secret message likho boss!');
+
+      const sendBtn = document.getElementById('sendBtn');
+      const txStatus = document.getElementById('txStatus');
+      sendBtn.disabled = true;
+
+      if (!txCtx) txCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (txCtx.state === 'suspended') await txCtx.resume();
+
+      const bytes = new TextEncoder().encode(text);
+      const tones = [32, 33]; // START_1, START_2
+      for (let b of bytes) {
+        tones.push((b >> 4) & 0x0F);        // High nibble (0..15)
+        tones.push(16 + (b & 0x0F));        // Low nibble (16..31)
+      }
+      tones.push(34); // END
+
+      const dur = MODES[currentMode].duration;
+      const now = txCtx.currentTime + 0.05;
+      const osc = txCtx.createOscillator();
+      const gain = txCtx.createGain();
+
+      osc.type = 'sine';
+      gain.gain.setValueAtTime(0.0001, now);
+
+      tones.forEach((toneIdx, i) => {
+        const tStart = now + i * dur;
+        const tEnd = tStart + dur;
+        osc.frequency.setValueAtTime(getFreq(toneIdx), tStart);
+        // Smooth envelope to prevent speaker clicks
+        gain.gain.setValueAtTime(0.001, tStart);
+        gain.gain.linearRampToValueAtTime(0.95, tStart + 0.015);
+        gain.gain.setValueAtTime(0.95, tEnd - 0.015);
+        gain.gain.linearRampToValueAtTime(0.001, tEnd);
+      });
+
+      osc.connect(gain);
+      gain.connect(txCtx.destination);
+      osc.start(now);
+      osc.stop(now + tones.length * dur + 0.05);
+
+      txStatus.innerText = `Transmitting ${bytes.length} bytes (${(tones.length * dur).toFixed(1)}s)...`;
+
+      osc.onended = () => {
+        sendBtn.disabled = false;
+        txStatus.innerText = 'Status: Transmission Complete ✔';
+      };
+    }
+
+    // ================= RECEIVER =================
+    let rxCtx = null, analyser = null, micStream = null, isListening = false, rafId = null;
+    let rxState = 'IDLE'; // IDLE | WAIT_START2 | WAIT_HI | WAIT_LO
+    let currentHi = 0;
+    let incomingBytes = [];
+    let activeMsgEl = null;
+
+    let candidateTone = -1;
+    let candidateFrames = 0;
+    let lastConfirmedTone = -1;
+
+    async function toggleListening() {
+      const btn = document.getElementById('listenBtn');
+      const status = document.getElementById('rxStatus');
+
+      if (isListening) {
+        isListening = false;
+        cancelAnimationFrame(rafId);
+        if (micStream) micStream.getTracks().forEach(t => t.stop());
+        btn.innerText = 'START LISTENING (MIC)';
+        btn.classList.remove('listening');
+        status.innerText = 'Mic: Offline';
+        return;
+      }
+
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        rxCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const source = rxCtx.createMediaStreamSource(micStream);
+        analyser = rxCtx.createAnalyser();
+        analyser.fftSize = 4096;
+        analyser.smoothingTimeConstant = 0.2;
+        source.connect(analyser);
+
+        isListening = true;
+        rxState = 'IDLE';
+        lastConfirmedTone = -1;
+        btn.innerText = 'STOP LISTENING';
+        btn.classList.add('listening');
+        status.innerText = 'Mic: Scanning Airwaves...';
+        processAudioLoop();
+      } catch (err) {
+        alert('Mic permission denied ya HTTPS missing hai: ' + err.message);
+      }
+    }
+
+    function processAudioLoop() {
+      if (!isListening) return;
+      rafId = requestAnimationFrame(processAudioLoop);
+
+      const bufferLength = analyser.frequencyBinCount;
+      const dataArray = new Float32Array(bufferLength);
+      analyser.getFloatFrequencyData(dataArray);
+
+      drawVisualizer(dataArray);
+
+      const sampleRate = rxCtx.sampleRate;
+      const binHz = sampleRate / analyser.fftSize;
+      const threshold = parseFloat(document.getElementById('threshSlider').value);
+
+      let bestTone = -1;
+      let bestDb = -999;
+      let secondDb = -999;
+
+      for (let i = 0; i < 35; i++) {
+        const targetFreq = getFreq(i);
+        const centerBin = Math.round(targetFreq / binHz);
+        let peakDb = -999;
+        for (let b = centerBin - 2; b <= centerBin + 2; b++) {
+          if (b >= 0 && b < bufferLength && dataArray[b] > peakDb) {
+            peakDb = dataArray[b];
+          }
+        }
+        if (peakDb > bestDb) {
+          secondDb = bestDb;
+          bestDb = peakDb;
+          bestTone = i;
+        } else if (peakDb > secondDb) {
+          secondDb = peakDb;
+        }
+      }
+
+      // Check valid clear peak
+      if (bestDb > threshold && (bestDb - secondDb) > 5) {
+        if (bestTone === candidateTone) {
+          candidateFrames++;
+        } else {
+          candidateTone = bestTone;
+          candidateFrames = 1;
+        }
+
+        if (candidateFrames === 3 && bestTone !== lastConfirmedTone) {
+          lastConfirmedTone = bestTone;
+          handleDecodedTone(bestTone);
+        }
+      } else {
+        candidateFrames = 0;
+      }
+    }
+
+    function handleDecodedTone(tone) {
+      const status = document.getElementById('rxStatus');
+      const logBox = document.getElementById('rxLog');
+
+      if (tone === 32) { // START_1
+        rxState = 'WAIT_START2';
+        status.innerText = 'Signal Detected: Syncing...';
+      } else if (rxState === 'WAIT_START2' && tone === 33) { // START_2
+        rxState = 'WAIT_HI';
+        incomingBytes = [];
+        if (logBox.innerText.includes('[Decoded messages')) logBox.innerHTML = '';
+        const div = document.createElement('div');
+        div.className = 'msg-item';
+        const time = new Date().toLocaleTimeString();
+        div.innerHTML = `<div class="msg-tag">[${time}] INCOMING STREAM:</div><div class="msg-text">...</div>`;
+        logBox.prepend(div);
+        activeMsgEl = div.querySelector('.msg-text');
+        status.innerText = 'Receiving Secret Payload...';
+      } else if (rxState === 'WAIT_HI') {
+        if (tone >= 0 && tone <= 15) {
+          currentHi = tone;
+          rxState = 'WAIT_LO';
+        } else if (tone === 34) { // END
+          rxState = 'IDLE';
+          status.innerText = 'Payload Decoded ✔ (Scanning...)';
+        }
+      } else if (rxState === 'WAIT_LO') {
+        if (tone >= 16 && tone <= 31) {
+          const lo = tone - 16;
+          incomingBytes.push((currentHi << 4) | lo);
+          if (activeMsgEl) {
+            activeMsgEl.innerText = new TextDecoder().decode(new Uint8Array(incomingBytes));
+          }
+          rxState = 'WAIT_HI';
+        } else if (tone === 34) { // END
+          rxState = 'IDLE';
+          status.innerText = 'Payload Decoded ✔ (Scanning...)';
+        }
+      }
+    }
+
+    function drawVisualizer(dataArray) {
+      const canvas = document.getElementById('visualizer');
+      const ctx = canvas.getContext('2d');
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+
+      ctx.fillStyle = '#03070a';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const bars = 60;
+      const step = Math.floor(dataArray.length / 3 / bars);
+      const barW = canvas.width / bars;
+
+      for (let i = 0; i < bars; i++) {
+        const val = Math.max(0, dataArray[i * step] + 100);
+        const h = (val / 100) * canvas.height;
+        ctx.fillStyle = currentMode === 'scifi' ? '#00ffcc' : '#ff3b6b';
+        ctx.fillRect(i * barW, canvas.height - h, barW - 2, h);
+      }
+    }
+  </script>
+</body>
+</html>
